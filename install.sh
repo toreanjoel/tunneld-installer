@@ -34,7 +34,7 @@ DEVICE_ID="${DEVICE_ID:-$(cat /proc/sys/kernel/random/uuid)}"
 TUNNELD_VERSION="${TUNNELD_VERSION:-}"
 
 whiptail --title "Tunneld Installer" --msgbox \
-"Tunneld is a portable, wireless-first programmable gateway.
+"Tunneld is a portable, ethernet-first programmable edge relay.
 
 This wizard will:
   1) Install dependencies
@@ -53,22 +53,20 @@ Important:
 
 Press OK to begin." 26 80
 
-whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: Zrok2, OpenZiti, dnsmasq, dhcpcd, nginx, git, dkms, build-essential, libjson-c-dev, libwebsockets-dev, libssl-dev, iptables, iproute2, bc, unzip, iw, systemd-timesyncd, zram-tools, openssl, wireguard-tools" 10 74
+whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: dnsmasq, dhcpcd, nginx, git, dkms, build-essential, iptables, iproute2, bc, unzip, systemd-timesyncd, zram-tools, openssl, wireguard-tools" 10 74
 
 systemctl unmask systemd-time-wait-sync.service 2>/dev/null || true
 systemctl unmask dhcpcd.service 2>/dev/null || true
 systemctl unmask dnsmasq.service 2>/dev/null || true
 
-# Free wlan from other network managers; Tunneld owns the stack.
-for svc in NetworkManager NetworkManager-wait-online iwd systemd-networkd wpa_supplicant.service; do
+# Free the network interfaces from other network managers; Tunneld owns the stack.
+for svc in NetworkManager NetworkManager-wait-online iwd systemd-networkd; do
   systemctl disable --now "$svc" 2>/dev/null || true
   systemctl mask "$svc" 2>/dev/null || true
 done
 
 apt-get update
-apt-get install dnsmasq dhcpcd nginx git dkms build-essential libjson-c-dev libwebsockets-dev libssl-dev iptables iproute2 bc unzip iw systemd-timesyncd zram-tools openssl wireguard-tools wpasupplicant rfkill -y
-
-rfkill unblock wifi || true
+apt-get install dnsmasq dhcpcd nginx git dkms build-essential iptables iproute2 bc unzip systemd-timesyncd zram-tools openssl wireguard-tools -y
 
 # Verify WireGuard kernel module is available (built-in on kernel 5.6+, DKMS fallback)
 if ! modprobe -n wireguard 2>/dev/null; then
@@ -97,23 +95,6 @@ mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
 rm -f /etc/nginx/sites-enabled/default
 systemctl enable --now nginx
 
-# Warn if zrok v1 is installed
-if command -v zrok >/dev/null 2>&1 && ! command -v zrok2 >/dev/null 2>&1; then
-  whiptail --title "Zrok v1 Detected" --msgbox \
-"WARNING: zrok v1 is installed on this system.
-Tunneld now requires zrok2 (v2). The old zrok v1
-package will NOT be removed automatically.
-
-After installation, you may remove v1 manually:
-  sudo apt-get purge zrok zrok-agent
-
-Config migration (~/.zrok → ~/.zrok2) is also
-your responsibility if needed." 14 60
-fi
-
-# Install Zrok2
-curl -sSf https://get.openziti.io/install.bash | sudo bash -s zrok2
-
 mapfile -t ifaces < <(ip -o link show | awk -F': ' '{print $2}' | grep -vE '^(lo|docker|br-|veth|zt|tun|wg)')
 if [ ${#ifaces[@]} -eq 0 ]; then whiptail --msgbox "No interfaces found." 8 50; exit 1; fi
 
@@ -125,24 +106,6 @@ DOWN_IFACE=$(whiptail --title "Step 2/4: Downstream (LAN)" --menu "Select downst
 GATEWAY=$(whiptail --title "Gateway IP" --inputbox "Gateway IP (CIDR /24 assumed)" 10 60 "$GATEWAY" 3>&1 1>&2 2>&3) || exit 1
 DHCP_START=$(whiptail --title "DHCP Start" --inputbox "Start address" 10 60 "$DHCP_START" 3>&1 1>&2 2>&3) || exit 1
 DHCP_END=$(whiptail --title "DHCP End" --inputbox "End address" 10 60 "$DHCP_END" 3>&1 1>&2 2>&3) || exit 1
-WIFI_COUNTRY=$(whiptail --title "Wi-Fi Country / Regulatory Domain" --inputbox "Enter the 2-letter country code (example: US, ZA, DE, UK)." 12 72 "" 3>&1 1>&2 2>&3) || exit 1
-
-if [ -n "$UP_IFACE" ]; then
-  if [ ! -f /etc/wpa_supplicant/wpa_supplicant.conf ]; then
-    cat > /etc/wpa_supplicant/wpa_supplicant.conf <<EOF
-country=$WIFI_COUNTRY
-ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev
-update_config=1
-EOF
-    chmod 600 /etc/wpa_supplicant/wpa_supplicant.conf
-  fi
-
-  ln -sf /etc/wpa_supplicant/wpa_supplicant.conf \
-         "/etc/wpa_supplicant/wpa_supplicant-${UP_IFACE}.conf"
-
-  systemctl unmask "wpa_supplicant@${UP_IFACE}.service" 2>/dev/null || true
-  systemctl enable --now "wpa_supplicant@${UP_IFACE}.service"
-fi
 
 cat > "$CONFIG_DIR/interfaces.conf" <<EOF
 UPSTREAM_INTERFACE=$UP_IFACE
@@ -156,11 +119,9 @@ EOF
 cat > "$CONFIG_DIR/dhcpcd.conf" <<EOF
 interface $DOWN_IFACE
 static ip_address=${GATEWAY}/24
-nohook wpa_supplicant
 metric 250
 
 interface $UP_IFACE
-nohook wpa_supplicant
 metric 100
 EOF
 ln -sf "$CONFIG_DIR/dhcpcd.conf" /etc/dhcpcd.conf
@@ -183,76 +144,6 @@ chown "$REAL_USER:$REAL_GROUP" /etc/dnsmasq.d/tunneld_resources.conf
 
 # Default DNS server - managed by the Tunneld app at runtime
 echo "server=1.1.1.1" > /etc/dnsmasq.d/tunneld_dns.conf
-
-# --- WiFi pre-flight recovery script and systemd service ---
-mkdir -p /opt/tunneld/scripts
-cat > /opt/tunneld/scripts/wlan-recover.sh <<'RECOVERY_EOF'
-#!/bin/bash
-set -euo pipefail
-
-IFACE="${1:-wlan0}"
-MAX_WAIT=30
-
-echo "Waiting up to ${MAX_WAIT}s for ${IFACE} to be in an operable state..."
-
-for i in $(seq 1 $MAX_WAIT); do
-    if ip link show "$IFACE" 2>/dev/null | grep -q "state UP"; then
-        echo "${IFACE} is up and healthy."
-        exit 0
-    fi
-
-    if ip link show "$IFACE" 2>/dev/null | grep -q "BROADCAST"; then
-        echo "${IFACE} exists but is down. Trying to bring it up..."
-        ip link set "$IFACE" up 2>/dev/null && exit 0
-
-        echo "${IFACE} busy. Performing driver reset ($i/${MAX_WAIT})..."
-
-        systemctl stop wpa_supplicant@${IFACE} 2>/dev/null || true
-        pkill -9 wpa_supplicant 2>/dev/null || true
-        ip link set "$IFACE" down 2>/dev/null || true
-        rmmod -f iwlmvm 2>/dev/null || true
-        rmmod -f iwlwifi 2>/dev/null || true
-
-        for pci in $(lspci -D | grep -i iwl | awk '{print $1}'); do
-            echo 1 > /sys/bus/pci/devices/${pci}/remove 2>/dev/null || true
-        done
-
-        echo 1 > /sys/bus/pci/rescan
-        sleep 3
-        modprobe iwlwifi
-        sleep 2
-        ip link set "$IFACE" up 2>/dev/null || true
-    else
-        sleep 1
-        continue
-    fi
-done
-
-echo "ERROR: ${IFACE} recovery failed after ${MAX_WAIT} attempts."
-exit 1
-RECOVERY_EOF
-chmod +x /opt/tunneld/scripts/wlan-recover.sh
-
-cat > /etc/systemd/system/wlan-recover.service <<EOF
-[Unit]
-Description=WiFi interface recovery before Tunneld
-Before=wpa_supplicant@${UP_IFACE}.service
-Before=tunneld.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/tunneld/scripts/wlan-recover.sh ${UP_IFACE}
-RemainAfterExit=yes
-Restart=on-failure
-RestartSec=5
-TimeoutStartSec=0
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable wlan-recover.service
 
 # --- Backup existing installation ---
 if [ -d "$APP_DIR/bin" ] && [ -x "$APP_DIR/bin/tunneld" ]; then
@@ -304,9 +195,8 @@ SECRET_KEY_BASE=$(openssl rand -hex 64)
 cat > /etc/systemd/system/tunneld.service <<EOF
 [Unit]
 Description=Tunneld
-After=network-online.target dhcpcd.service wlan-recover.service wpa_supplicant@${UP_IFACE}.service
-Requires=wlan-recover.service
-Wants=network-online.target dhcpcd.service wpa_supplicant@${UP_IFACE}.service
+After=network-online.target dhcpcd.service
+Wants=network-online.target dhcpcd.service
 
 [Service]
 Type=simple
@@ -315,11 +205,10 @@ WorkingDirectory=$APP_DIR
 Environment=PHX_SERVER=true
 Environment=PORT=80
 Environment=SECRET_KEY_BASE=$SECRET_KEY_BASE
-Environment=WIFI_INTERFACE=$UP_IFACE
-Environment=LAN_INTERFACE=$DOWN_IFACE
+Environment=UPSTREAM_INTERFACE=$UP_IFACE
+Environment=DOWNSTREAM_INTERFACE=$DOWN_IFACE
 Environment=GATEWAY=$GATEWAY
 Environment=TUNNELD_DATA=$DATA_DIR
-Environment=WIFI_COUNTRY=$WIFI_COUNTRY
 Environment=DEVICE_ID=$DEVICE_ID
 Environment=DNS_CLUSTER_QUERY=
 Environment="ERL_FLAGS=-os_mon system_memory_high_watermark 0.15"
@@ -354,7 +243,7 @@ while [ $ELAPSED -lt $VERIFY_TIMEOUT ]; do
     break
   fi
   sleep $VERIFY_INTERVAL
-  ELAPSED=$((ELAPSED + VERIFY_INTERVAL))
+  ELAPSED=$((ELAPSED + $VERIFY_INTERVAL))
 done
 
 if [ "$SERVICE_OK" = true ]; then
@@ -396,7 +285,7 @@ else
         break
       fi
       sleep $VERIFY_INTERVAL
-      ELAPSED=$((ELAPSED + VERIFY_INTERVAL))
+      ELAPSED=$((ELAPSED + $VERIFY_INTERVAL))
     done
 
     if [ "$ROLLBACK_OK" = true ]; then

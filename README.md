@@ -1,6 +1,6 @@
 # Tunneld Installer
 
-> **⚠️ Tunneld is in heavy active development (pre-alpha phase). Expect alot of breaking changes**
+> **⚠️ Tunneld is in heavy active development (pre-alpha phase). Expect a lot of breaking changes**
 >
 > A single ARM64 pre-alpha build is published at a time for testing.
 > The source code and versioned releases will become available once the project is opened.
@@ -12,14 +12,13 @@
 
 ---
 
-Official installer script for **Tunneld** - a portable, wireless-first programmable gateway for self-hosters, developers, and edge network builders.
+Official installer script for **Tunneld** - a portable, ethernet-first programmable edge relay for self-hosters, developers, and edge network builders.
 
 ---
 
 ## What Tunneld Looks Like
 
-Here is Tunneld in action — exposing a local service to the internet. <br />
-Creating a public share on a self hosted control plane running on a Nano Pi Zero 2
+Here is Tunneld in action - exposing a local service to the subnet.
 
 <div align="center" style="margin-top: 20px;">
    <img src="assets/tunneld-share.gif" alt="Tunneld Dashboard Demo" width="600">
@@ -38,9 +37,9 @@ sudo ./install.sh
 Uninstall:
 
 ```bash
-curl -fsSL https://install.tunneld.sh -o install.sh
-chmod +x install.sh
-sudo ./install.sh
+curl -fsSL https://install.tunneld.sh -o uninstall.sh
+chmod +x uninstall.sh
+sudo ./uninstall.sh
 ```
 
 ---
@@ -68,17 +67,17 @@ When Tunneld becomes public/open-source, this system will move to **signed, tagg
 
 ## What is Tunneld?
 
-Tunneld is a portable, self-contained network gateway that provides:
+Tunneld is a portable, self-contained network edge relay that provides:
 
-### **Secure Service Sharing**
-Expose local services through the OpenZiti overlay network using Zrok - without port forwarding, VPN clients, or exposing networks.
+### **Local Resource Sharing**
+Expose local services on the subnet at `<name>.tunneld.lan` via an nginx reverse proxy with backend pool load balancing - no port forwarding, no overlay clients required.
 
-### **Wireless-First Zero-Trust Gateway**
+### **Ethernet-First Edge Gateway**
 A standalone gateway that:
 
 - Acts as its own DHCP server  
 - Provides an isolated local subnet  
-- Enforces device-level policies  
+- Bridges an upstream internet link to a downstream LAN  
 - Requires no software installation on client devices  
 
 ### **Built-in Network Services**
@@ -96,21 +95,20 @@ The installer (`install.sh`) performs a guided setup:
 ### **1. Guided Configuration**
 - Detects network interfaces  
 - Prompts for:
-  - Upstream (WAN/Wi-Fi)  
-  - Downstream (LAN/AP)  
+  - Upstream (internet-facing NIC)  
+  - Downstream (LAN-facing NIC)  
   - Gateway IP  
   - DHCP range  
-  - Wi-Fi regulatory country  
 
 ### **2. Installs and Configures Dependencies**
 Installs:
 
 - dnsmasq  
 - dhcpcd  
-- nginx (default site disabled; add your own site files)
-- iptables, bc, unzip, iw  
-- systemd-timesyncd + fake-hwclock  
-- OpenZiti + Zrok  
+- nginx (default site disabled; Tunneld manages per-resource site files)
+- iptables, iproute2, bc, unzip  
+- systemd-timesyncd  
+- wireguard-tools (+ wireguard-dkms fallback)
 
 ### **3. Configures System Services**
 Creates:
@@ -126,9 +124,9 @@ Symlinks them into place:
 
 Notes:
 
-- The default nginx site is disabled to avoid port conflicts; add your own sites under `/etc/nginx/sites-available` and enable them as needed.
+- The default nginx site is disabled to avoid port conflicts; Tunneld writes per-resource configs under `/etc/nginx/sites-available/` (named `tunneld_<id>`) and symlinks them into `sites-enabled/`.
 
-### **3. Deploys Tunneld**
+### **4. Deploys Tunneld**
 - Optionally downloads the pre-alpha release  
 - Verifies the checksum  
 - Extracts files to `/opt/tunneld`  
@@ -160,8 +158,6 @@ Verify services:
 systemctl status nginx tunneld dnsmasq dhcpcd
 ```
 
-Expose services using Zrok.
-
 ---
 
 ## Uninstallation
@@ -176,7 +172,6 @@ The uninstaller will:
 
 1. Stop and disable:
    - tunneld  
-   - zrok-* services  
 
 2. Remove:
 
@@ -188,10 +183,11 @@ The uninstaller will:
 /var/run/tunneld
 ```
 
-3. Remove nginx site link/config (`/etc/nginx/sites-{available,enabled}/tunneld-gateway`)  
-4. Remove systemd units  
+3. Remove nginx tunneld-managed site configs (`/etc/nginx/sites-{available,enabled}/tunneld_*`)  
+4. Remove the systemd unit  
 5. Remove `/etc/dhcpcd.conf` or `/etc/dnsmasq.conf` if they were symlinks to Tunneld  
-6. Restart base services (best effort)
+6. Remove dnsmasq drop-ins (`tunneld_dns.conf`, `tunneld_resources.conf`)  
+7. Restart base services (best effort)
 
 **Note:**  
 The uninstaller never removes OS packages (dnsmasq, dhcpcd, nginx, iptables, etc.). Remove them manually with apt if desired. The nginx default site remains disabled; re-enable it if you need a generic site.
@@ -212,12 +208,32 @@ The uninstaller never removes OS packages (dnsmasq, dhcpcd, nginx, iptables, etc
 
 ## Key Configuration Files
 
-| File                                  | Purpose                         |
-| ------------------------------------- | ------------------------------- |
-| `interfaces.conf`                     | Interface + subnet config       |
-| `dhcpcd.conf`                         | Gateway routing                 |
-| `dnsmasq.conf`                        | DNS & DHCP config               |
-| `/etc/nginx/sites-available/`         | Place your nginx site files; enable via `sites-enabled` |
+| File                                  | Purpose                                       |
+| ------------------------------------- | --------------------------------------------- |
+| `interfaces.conf`                     | Interface + subnet config                     |
+| `dhcpcd.conf`                         | Gateway routing (upstream/downstream)         |
+| `dnsmasq.conf`                        | DNS & DHCP config                             |
+| `/etc/nginx/sites-available/`         | Tunneld writes per-resource files here        |
+
+---
+
+## Environment Variables
+
+The `tunneld.service` systemd unit passes these to the app:
+
+| Variable               | Purpose                                          |
+| ---------------------- | ------------------------------------------------ |
+| `UPSTREAM_INTERFACE`   | Internet-facing NIC (selected during install)    |
+| `DOWNSTREAM_INTERFACE` | LAN-facing NIC (selected during install)         |
+| `GATEWAY`              | Gateway IP for the downstream subnet             |
+| `DEVICE_ID`            | Unique device identifier (UUID)                  |
+| `TUNNELD_DATA`         | Persistent data directory (`/var/lib/tunneld`)   |
+| `SECRET_KEY_BASE`      | Phoenix signing key (generated at install time)  |
+| `PORT`                 | HTTP port for the dashboard (default 80)         |
+
+Interface names are selected dynamically at install time via a whiptail menu
+that lists all non-virtual interfaces. They are never hardcoded in the app or
+the installer.
 
 ---
 
@@ -225,9 +241,9 @@ The uninstaller never removes OS packages (dnsmasq, dhcpcd, nginx, iptables, etc
 
 Tunneld builds on:
 
-- OpenZiti / Zrok  
 - dnsmasq  
 - dhcpcd
 - nginx
+- WireGuard
 
 These open-source tools make Tunneld possible.
