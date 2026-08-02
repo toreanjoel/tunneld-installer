@@ -108,7 +108,7 @@ Installs:
 - nginx (default site disabled; Tunneld manages per-resource site files)
 - iptables, iproute2, bc, unzip  
 - systemd-timesyncd  
-- wireguard-tools (+ wireguard-dkms fallback)
+- openssl (for the release's secret key generation)
 
 ### **3. Configures System Services**
 Creates:
@@ -125,6 +125,7 @@ Symlinks them into place:
 Notes:
 
 - The default nginx site is disabled to avoid port conflicts; Tunneld writes per-resource configs under `/etc/nginx/sites-available/` (named `tunneld_<id>`) and symlinks them into `sites-enabled/`.
+- dnsmasq resolves any `*.tunneld.lan` name to the gateway IP (via `/etc/dnsmasq.d/tunneld_resources.conf`) so named resources and exposed container services are reachable by name across the subnet.
 
 ### **4. Deploys Tunneld**
 - Optionally downloads the pre-alpha release  
@@ -244,6 +245,7 @@ Tunneld builds on:
 - dnsmasq  
 - dhcpcd
 - nginx
-- WireGuard
+- iptables
+- Elixir / Phoenix
 
 These open-source tools make Tunneld possible.

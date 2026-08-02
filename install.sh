@@ -53,7 +53,7 @@ Important:
 
 Press OK to begin." 26 80
 
-whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: dnsmasq, dhcpcd, nginx, git, dkms, build-essential, iptables, iproute2, bc, unzip, systemd-timesyncd, zram-tools, openssl, wireguard-tools" 10 74
+whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: dnsmasq, dhcpcd, nginx, git, build-essential, iptables, iproute2, bc, unzip, systemd-timesyncd, zram-tools, openssl" 10 74
 
 systemctl unmask systemd-time-wait-sync.service 2>/dev/null || true
 systemctl unmask dhcpcd.service 2>/dev/null || true
@@ -66,14 +66,8 @@ for svc in NetworkManager NetworkManager-wait-online iwd systemd-networkd; do
 done
 
 apt-get update
-apt-get install dnsmasq dhcpcd nginx git dkms build-essential iptables iproute2 bc unzip systemd-timesyncd zram-tools openssl wireguard-tools -y
+apt-get install dnsmasq dhcpcd nginx git build-essential iptables iproute2 bc unzip systemd-timesyncd zram-tools openssl -y
 
-# Verify WireGuard kernel module is available (built-in on kernel 5.6+, DKMS fallback)
-if ! modprobe -n wireguard 2>/dev/null; then
-  echo "WireGuard kernel module not found, installing wireguard-dkms..."
-  apt-get install -y wireguard-dkms || whiptail --title "WireGuard Warning" --msgbox \
-    "WireGuard kernel module not detected and DKMS install failed.\n\nMesh networking features may not work. Ensure your kernel is 5.6+ or\ninstall wireguard-dkms manually." 12 70
-fi
 timedatectl set-ntp true
 systemctl enable --now systemd-timesyncd.service
 systemctl enable --now systemd-time-wait-sync.service
@@ -134,12 +128,17 @@ dhcp-range=${DHCP_START},${DHCP_END},255.255.255.0,infinite
 dhcp-option=option:router,$GATEWAY
 dhcp-option=option:dns-server,$GATEWAY
 no-resolv
+conf-dir=/etc/dnsmasq.d,*.conf
 EOF
 ln -sf "$CONFIG_DIR/dnsmasq.conf" /etc/dnsmasq.conf
 
-# Create extra dnsmasq resource config
+# Resolve any *.tunneld.lan name to the gateway so named resources and exposed
+# container services are reachable across the subnet. The Tunneld app also
+# (re)writes this on startup via DnsConfig.ensure_lan_domain/0.
 mkdir -p /etc/dnsmasq.d
-touch /etc/dnsmasq.d/tunneld_resources.conf
+cat > /etc/dnsmasq.d/tunneld_resources.conf <<EOF
+address=/.tunneld.lan/$GATEWAY
+EOF
 chown "$REAL_USER:$REAL_GROUP" /etc/dnsmasq.d/tunneld_resources.conf
 
 # Default DNS server - managed by the Tunneld app at runtime
