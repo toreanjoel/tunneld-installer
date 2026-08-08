@@ -70,7 +70,7 @@ When Tunneld becomes public/open-source, this system will move to **signed, tagg
 Tunneld is a portable, self-contained network edge relay that provides:
 
 ### **Local Resource Sharing**
-Expose local services on the subnet at `<name>.tunneld.lan` via an nginx reverse proxy with backend pool load balancing - no port forwarding, no overlay clients required.
+Expose local services on the subnet at `<name>.tunneld.lan` via a Caddy reverse proxy with backend pool load balancing - no port forwarding, no overlay clients required.
 
 ### **Ethernet-First Edge Gateway**
 A standalone gateway that:
@@ -105,7 +105,7 @@ Installs:
 
 - dnsmasq  
 - dhcpcd  
-- nginx (default site disabled; Tunneld manages per-resource site files)
+- caddy (reverse proxy/load balancer; Tunneld drives its JSON admin API)
 - iptables, iproute2, bc, unzip  
 - systemd-timesyncd  
 - openssl (for the release's secret key generation)
@@ -124,7 +124,7 @@ Symlinks them into place:
 
 Notes:
 
-- The default nginx site is disabled to avoid port conflicts; Tunneld writes per-resource configs under `/etc/nginx/sites-available/` (named `tunneld_<id>`) and symlinks them into `sites-enabled/`.
+- Tunneld reconciles a single Caddy JSON config (LAN plane on `:18000` plus per-resource loopback listeners) through Caddy's admin API.
 - dnsmasq resolves any `*.tunneld.lan` name to the gateway IP (via `/etc/dnsmasq.d/tunneld_resources.conf`) so named resources and exposed container services are reachable by name across the subnet.
 
 ### **4. Deploys Tunneld**
@@ -138,7 +138,7 @@ Services managed:
 
 ```
 tunneld.service
-nginx.service
+caddy.service
 dnsmasq.service
 dhcpcd.service
 ```
@@ -156,7 +156,7 @@ http://10.0.0.1
 Verify services:
 
 ```bash
-systemctl status nginx tunneld dnsmasq dhcpcd
+systemctl status caddy tunneld dnsmasq dhcpcd
 ```
 
 ---
@@ -184,14 +184,14 @@ The uninstaller will:
 /var/run/tunneld
 ```
 
-3. Remove nginx tunneld-managed site configs (`/etc/nginx/sites-{available,enabled}/tunneld_*`)  
+3. Caddy config is managed by Tunneld and reconciled automatically on restart.  
 4. Remove the systemd unit  
 5. Remove `/etc/dhcpcd.conf` or `/etc/dnsmasq.conf` if they were symlinks to Tunneld  
 6. Remove dnsmasq drop-ins (`tunneld_dns.conf`, `tunneld_resources.conf`)  
 7. Restart base services (best effort)
 
 **Note:**  
-The uninstaller never removes OS packages (dnsmasq, dhcpcd, nginx, iptables, etc.). Remove them manually with apt if desired. The nginx default site remains disabled; re-enable it if you need a generic site.
+The uninstaller never removes OS packages (dnsmasq, dhcpcd, caddy, iptables, etc.). Remove them manually with apt if desired.
 
 ---
 
@@ -214,7 +214,7 @@ The uninstaller never removes OS packages (dnsmasq, dhcpcd, nginx, iptables, etc
 | `interfaces.conf`                     | Interface + subnet config                     |
 | `dhcpcd.conf`                         | Gateway routing (upstream/downstream)         |
 | `dnsmasq.conf`                        | DNS & DHCP config                             |
-| `/etc/nginx/sites-available/`         | Tunneld writes per-resource files here        |
+| Caddy JSON config (Tunneld admin API) | Tunneld reconciles the LAN + loopback planes here |
 
 ---
 
@@ -244,7 +244,7 @@ Tunneld builds on:
 
 - dnsmasq  
 - dhcpcd
-- nginx
+- caddy
 - iptables
 - Elixir / Phoenix
 

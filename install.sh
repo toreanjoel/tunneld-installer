@@ -53,7 +53,7 @@ Important:
 
 Press OK to begin." 26 80
 
-whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: dnsmasq, dhcpcd, nginx, git, build-essential, iptables, iproute2, bc, unzip, systemd-timesyncd, zram-tools, openssl" 10 74
+whiptail --title "Step 1/4: Dependencies" --msgbox "We will install: dnsmasq, dhcpcd, Caddy, git, build-essential, iptables, iproute2, bc, unzip, systemd-timesyncd, zram-tools, openssl" 10 74
 
 systemctl unmask systemd-time-wait-sync.service 2>/dev/null || true
 systemctl unmask dhcpcd.service 2>/dev/null || true
@@ -66,7 +66,7 @@ for svc in NetworkManager NetworkManager-wait-online iwd systemd-networkd; do
 done
 
 apt-get update
-apt-get install dnsmasq dhcpcd nginx git build-essential iptables iproute2 bc unzip systemd-timesyncd zram-tools openssl -y
+apt-get install dnsmasq dhcpcd git build-essential iptables iproute2 bc unzip systemd-timesyncd zram-tools openssl curl -y
 
 timedatectl set-ntp true
 systemctl enable --now systemd-timesyncd.service
@@ -84,10 +84,14 @@ fi
 sysctl -p || true
 systemctl restart zramswap || true
 
-# Prepare nginx
-mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
-rm -f /etc/nginx/sites-enabled/default
-systemctl enable --now nginx
+# Prepare Caddy (official apt repo, static binary with systemd unit)
+if ! command -v caddy >/dev/null 2>&1; then
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update
+  apt-get install -y caddy
+fi
+systemctl enable --now caddy
 
 mapfile -t ifaces < <(ip -o link show | awk -F': ' '{print $2}' | grep -vE '^(lo|docker|br-|veth|zt|tun|wg)')
 if [ ${#ifaces[@]} -eq 0 ]; then whiptail --msgbox "No interfaces found." 8 50; exit 1; fi
@@ -223,8 +227,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable dhcpcd dnsmasq nginx tunneld zramswap
-systemctl restart nginx
+systemctl enable dhcpcd dnsmasq caddy tunneld zramswap
+systemctl restart caddy
 systemctl restart dhcpcd
 systemctl restart dnsmasq
 systemctl restart zramswap
