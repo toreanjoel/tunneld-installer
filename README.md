@@ -61,6 +61,8 @@ The installer:
 
 Only **one** active pre-alpha build exists at any time - each new build replaces the previous one.
 
+> Current build: **v0.18.17** (Caddy-backed, runtime-agnostic, WireGuard overlay).
+
 When Tunneld becomes public/open-source, this system will move to **signed, tagged semantic releases** (e.g. `v1.0.0`).
 
 ---
@@ -71,6 +73,9 @@ Tunneld is a portable, self-contained network edge relay that provides:
 
 ### **Local Resource Sharing**
 Expose local services on the subnet at `<name>.tunneld.lan` via a Caddy reverse proxy with backend pool load balancing - no port forwarding, no overlay clients required.
+
+### **Runtime-Agnostic Discovery + WireGuard Overlay**
+Enroll machines and discover what is *listening* (`ss -tlnp`) on them, regardless of runtime (Incus, Docker, systemd, or a bare binary). Promote any listener to a named resource. Remote machines are brought onto a **WireGuard overlay** (the gateway dials out) so their services are reachable as if local.
 
 ### **Ethernet-First Edge Gateway**
 A standalone gateway that:
