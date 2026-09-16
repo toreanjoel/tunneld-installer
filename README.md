@@ -61,7 +61,7 @@ The installer:
 
 Only **one** active pre-alpha build exists at any time - each new build replaces the previous one.
 
-> Current build: **v0.18.17** (Caddy-backed, runtime-agnostic, WireGuard overlay).
+> Current build: **v0.19.21** (Caddy-backed, dual-NIC, runtime-agnostic, WireGuard overlay).
 
 When Tunneld becomes public/open-source, this system will move to **signed, tagged semantic releases** (e.g. `v1.0.0`).
 

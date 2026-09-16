@@ -61,9 +61,9 @@ fi
 systemctl restart dhcpcd 2>/dev/null || true
 systemctl restart dnsmasq 2>/dev/null || true
 
-echo "Removing nginx tunneld-managed sites..."
-# Tunneld manages per-resource configs under sites-available/sites-enabled
-# (named tunneld_<id>). Remove any it left behind.
+echo "Cleaning legacy nginx tunneld-managed sites..."
+# Pre-Caddy installs managed per-resource configs under
+# sites-available/sites-enabled (named tunneld_<id>). Remove any leftovers.
 for link in /etc/nginx/sites-enabled/tunneld_*; do
   [ -e "$link" ] || continue
   rm -f "$link"
@@ -100,18 +100,17 @@ Removed:
   - $RUN_DIR
   - systemd unit (tunneld.service)
   - dnsmasq drop-ins (tunneld_dns.conf, tunneld_resources.conf)
-  - nginx tunneld_* site configs
+  - legacy nginx tunneld_* site configs (pre-Caddy installs)
 
 Left untouched unless they pointed to Tunneld:
   - /etc/dnsmasq.conf
   - /etc/dhcpcd.conf
 
 Note:
-  - nginx remains installed; default site stays disabled unless you re-enable it.
-  - System packages installed as dependencies (dnsmasq, dhcpcd, iptables etc.) were NOT removed.
+  - System packages installed as dependencies (dnsmasq, dhcpcd, caddy, iptables etc.) were NOT removed.
   - The Tunneld uninstaller never removes OS packages.
     If you want to remove them, use e.g.:
-      sudo apt-get purge dnsmasq dhcpcd nginx iptables
+      sudo apt-get purge dnsmasq dhcpcd caddy iptables
 
 Base services (dhcpcd, dnsmasq) were restarted.
 " 24 84
